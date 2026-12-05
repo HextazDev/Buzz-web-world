@@ -22,6 +22,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Rive, StateMachineInput } from '@rive-app/canvas';
+import { isRiveAssetAvailable } from '../services/riveRuntime.js';
 import type { PresenterMood } from '@buzz/shared';
 
 const props = defineProps<{
@@ -115,13 +116,19 @@ function renderFallbackPresenter25D() {
   fallbackRafId = requestAnimationFrame(renderFallbackPresenter25D);
 }
 
-onMounted(() => {
+const PRESENTER_RIV = '/rive/host_presenter.riv';
+
+onMounted(async () => {
   const canvas = canvasRef.value;
   if (!canvas) return;
+  fallbackRafId = requestAnimationFrame(renderFallbackPresenter25D);
+
+  // Fichier .riv absent : on garde le présentateur 2.5D dessiné en Canvas
+  if (!(await isRiveAssetAvailable(PRESENTER_RIV))) return;
 
   try {
     riveInstance = new Rive({
-      src: '/rive/host_presenter.riv',
+      src: PRESENTER_RIV,
       canvas,
       stateMachines: 'Presenter_SM',
       autoplay: true,
@@ -139,8 +146,6 @@ onMounted(() => {
   } catch {
     usingFallbackCanvas = true;
   }
-
-  fallbackRafId = requestAnimationFrame(renderFallbackPresenter25D);
 });
 
 watch(

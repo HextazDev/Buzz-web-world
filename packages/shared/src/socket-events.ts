@@ -80,6 +80,8 @@ export interface ServerToControllerEvents {
     reconnectToken: string;
     displayName: string;
   }) => void;
+  /** CONN-03 : ce pupitre a été repris par une autre session (même jeton de reconnexion). */
+  'controller:session_replaced': () => void;
   'controller:state_sync': (p: {
     phase: RoomPhase;
     redLedMode: RedLedMode;
@@ -99,7 +101,16 @@ export interface HostToServerEvents {
       format: 'SHORT' | 'NORMAL' | 'LONG' | 'CUSTOM';
       customRoundsCount?: number;
     },
-    ack: (res: { roomCode: string; joinUrl: string }) => void
+    ack: (res: { roomCode: string; joinUrl: string; hostToken: string }) => void
+  ) => void;
+
+  /**
+   * HOST-01 : après une coupure réseau ou un rechargement, la TV reprend son salon
+   * grâce au jeton secret reçu à la création (au lieu d'en créer un nouveau).
+   */
+  'host:resume_room': (
+    p: { roomCode: string; hostToken: string },
+    ack: (res: { ok: boolean; joinUrl?: string }) => void
   ) => void;
 
   'host:start_game': () => void;
@@ -127,8 +138,21 @@ export interface ServerToHostEvents {
     roomPoolQuestionCount?: number;
     awards?: AwardedBuzzTitle[];
     winnerSlot?: number | null;
+    /** Numéro de la question dans la manche courante (1-based) et quota de la manche. */
+    questionInRound?: number;
+    roundQuestionQuota?: number;
+    /** La Mise : seul le sous-thème est révélé pendant la phase de pari (6 s). */
+    teaserSubTheme?: string | null;
+    /** Stop ou Encore : pupitres ciblables, dans l'ordre des 4 couleurs. */
+    pointStealTargetOptions?: number[];
     players: PlayerSlotState[];
   }) => void;
+
+  /**
+   * Fenêtre temps réel ouverte par le serveur (réponse, choix du perdant, mise, vote...).
+   * La TV affiche un compte à rebours de durationMs à partir de la réception.
+   */
+  'host:timer_started': (p: { phase: RoomPhase; durationMs: number; questionId?: string }) => void;
 
   'host:awards_ceremony': (p: {
     awards: AwardedBuzzTitle[];

@@ -321,10 +321,14 @@ export const ScoringMath = {
       });
     }
 
-    // 7. COMEBACK_KING (Le Miraculé) : Classé dans les 2 derniers avant la Finale (sur >= 3 joueurs), termine 1er ou 2e
+    // 7. COMEBACK_KING (Le Miraculé) : Classé dans les 2 derniers avant la Finale (sur >= 3 joueurs),
+    // termine 1er ou 2e ET a réellement gagné des places (AWARD-02 : rester 2e sur 3 ne compte pas)
     if (totalPlayers >= 3) {
       const comeback = telemetry.find(
-        (p) => p.rankBeforeFinal >= totalPlayers - 1 && (p.finalRank === 1 || p.finalRank === 2)
+        (p) =>
+          p.rankBeforeFinal >= totalPlayers - 1 &&
+          (p.finalRank === 1 || p.finalRank === 2) &&
+          p.finalRank < p.rankBeforeFinal
       );
       if (comeback) {
         awards.push({
@@ -333,7 +337,7 @@ export const ScoringMath = {
           description: 'Revenu des abysses du classement pour braquer le podium final !',
           slotIndex: comeback.slotIndex,
           displayName: comeback.displayName,
-          statLabel: `De ${comeback.rankBeforeFinal}e à ${comeback.finalRank}er`,
+          statLabel: `De ${comeback.rankBeforeFinal}e à ${comeback.finalRank === 1 ? '1er' : `${comeback.finalRank}e`}`,
         });
       }
     }

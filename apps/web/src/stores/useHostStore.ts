@@ -27,6 +27,47 @@ export interface ActiveHostQuestion {
   timerDurationMs: number;
 }
 
+const HOST_SESSION_KEY = 'buzz:hostSession';
+
+interface HostSession {
+  roomCode: string;
+  hostToken: string;
+}
+
+/** sessionStorage : survit au rechargement de l'onglet TV, pas à sa fermeture. */
+function loadHostSession(): HostSession | null {
+  if (typeof sessionStorage === 'undefined') return null;
+  const raw = sessionStorage.getItem(HOST_SESSION_KEY);
+  if (!raw) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    sessionStorage.removeItem(HOST_SESSION_KEY);
+    return null;
+  }
+  if (
+    typeof parsed === 'object' &&
+    parsed !== null &&
+    typeof (parsed as HostSession).roomCode === 'string' &&
+    typeof (parsed as HostSession).hostToken === 'string'
+  ) {
+    return parsed as HostSession;
+  }
+  return null;
+}
+
+function saveHostSession(session: HostSession): void {
+  if (typeof sessionStorage === 'undefined') return;
+  sessionStorage.setItem(HOST_SESSION_KEY, JSON.stringify(session));
+}
+
+function clearHostSession(): void {
+  if (typeof sessionStorage === 'undefined') return;
+  sessionStorage.removeItem(HOST_SESSION_KEY);
+}
+
 export const useHostStore = defineStore('host', () => {
   const isShowStarted = ref(false);
   const roomCode = ref('----');
@@ -44,6 +85,17 @@ export const useHostStore = defineStore('host', () => {
   const roomPoolQuestionCount = ref(24);
   const awards = ref<AwardedBuzzTitle[]>([]);
   const winnerSlot = ref<number | null>(null);
+  const questionInRound = ref(0);
+  const roundQuestionQuota = ref(0);
+  const teaserSubTheme = ref<string | null>(null);
+  const pointStealTargetOptions = ref<number[]>([]);
+
+  /** Compte à rebours de la fenêtre serveur en cours (réponse, choix du perdant, mise, vote...). */
+  const timerPhase = ref<RoomPhase | null>(null);
+  const timerDurationMs = ref(0);
+  const timerEndsAt = ref<number | null>(null);
+  /** HOST-01 : la TV a perdu le serveur ; Socket.io se reconnecte puis reprend le salon. */
+  const connectionLost = ref(false);
 
   const players = ref<PlayerSlotState[]>([]);
   const presenterSubtitle = ref('Bienvenue sur le plateau de Buzz! Web World !');
@@ -84,10 +136,36 @@ export const useHostStore = defineStore('host', () => {
     }
     if (state.awards !== undefined) awards.value = state.awards;
     if (state.winnerSlot !== undefined) winnerSlot.value = state.winnerSlot;
+    questionInRound.value = state.questionInRound ?? 0;
+    roundQuestionQuota.value = state.roundQuestionQuota ?? 0;
+    teaserSubTheme.value = state.teaserSubTheme ?? null;
+    pointStealTargetOptions.value = state.pointStealTargetOptions ?? [];
+    if (state.phase === 'LOBBY' && currentQuestion.value !== null) {
+      // Revanche (ORCH-14) : retour au lobby, on efface la dernière question
+      currentQuestion.value = null;
+      revealedCorrectIndex.value = null;
+      lastScoreDeltas.value = {};
+    }
+    if (timerPhase.value !== null && timerPhase.value !== state.phase) {
+      // La fenêtre chronométrée est close dès que la phase change
+      stopTimer();
+    }
     players.value = state.players;
   }
 
+  function applyTimerStarted(p: Parameters<ServerToHostEvents['host:timer_started']>[0]) {
+    timerPhase.value = p.phase;
+    timerDurationMs.value = p.durationMs;
+    timerEndsAt.value = Date.now() + p.durationMs;
+  }
+
+  function stopTimer() {
+    timerPhase.value = null;
+    timerEndsAt.value = null;
+  }
+
   function applyQuestionShow(q: Parameters<ServerToHostEvents['host:question_show']>[0]) {
+    stopTimer();
     revealedCorrectIndex.value = null;
     lastScoreDeltas.value = {};
     currentQuestion.value = { ...q };
@@ -102,6 +180,7 @@ export const useHostStore = defineStore('host', () => {
   }
 
   function applyQuestionReveal(rev: Parameters<ServerToHostEvents['host:question_reveal']>[0]) {
+    stopTimer();
     revealedCorrectIndex.value = rev.correctIndex;
     lastScoreDeltas.value = rev.scoreDeltas;
     soundManager.playStudioEffect('Reveal');
@@ -139,15 +218,44 @@ export const useHostStore = defineStore('host', () => {
     socket?.disconnect();
     socket = io(serverUrl);
 
-    socket.on('connect', () => {
+    const createRoom = () => {
+      resetGameView();
       socket?.emit('host:create_room', { format }, (res) => {
         roomCode.value = res.roomCode;
         joinUrl.value = res.joinUrl;
+        saveHostSession({ roomCode: res.roomCode, hostToken: res.hostToken });
+      });
+    };
+
+    socket.on('disconnect', () => {
+      connectionLost.value = true;
+    });
+
+    // HOST-01 : à chaque (re)connexion, on reprend notre salon avant d'en créer un nouveau
+    socket.on('connect', () => {
+      connectionLost.value = false;
+      const session = loadHostSession();
+      if (!session) {
+        createRoom();
+        return;
+      }
+      socket?.emit('host:resume_room', session, (res) => {
+        if (res.ok) {
+          roomCode.value = session.roomCode;
+          if (res.joinUrl) joinUrl.value = res.joinUrl;
+        } else {
+          clearHostSession();
+          createRoom();
+        }
       });
     });
 
     socket.on('host:room_state', (state) => {
       applyRoomState(state);
+    });
+
+    socket.on('host:timer_started', (p) => {
+      applyTimerStarted(p);
     });
 
     socket.on('host:question_show', (q) => {
@@ -210,6 +318,19 @@ export const useHostStore = defineStore('host', () => {
     });
   }
 
+  /** Remet la scène à zéro quand un nouveau salon remplace l'ancien. */
+  function resetGameView() {
+    stopTimer();
+    currentQuestion.value = null;
+    revealedCorrectIndex.value = null;
+    lastScoreDeltas.value = {};
+    awards.value = [];
+    winnerSlot.value = null;
+    players.value = [];
+    currentPhase.value = 'LOBBY';
+    currentRoundIndex.value = 0;
+  }
+
   function startOrNextQuestion() {
     socket?.emit('host:start_game');
   }
@@ -242,6 +363,14 @@ export const useHostStore = defineStore('host', () => {
     roomPoolQuestionCount,
     awards,
     winnerSlot,
+    questionInRound,
+    roundQuestionQuota,
+    teaserSubTheme,
+    pointStealTargetOptions,
+    timerPhase,
+    timerDurationMs,
+    timerEndsAt,
+    connectionLost,
     players,
     presenterSubtitle,
     presenterMood,
@@ -256,6 +385,8 @@ export const useHostStore = defineStore('host', () => {
     applyRoomState,
     applyQuestionShow,
     applyQuestionReveal,
+    applyTimerStarted,
+    stopTimer,
     initializeTvShow,
     startOrNextQuestion,
     cleanup,

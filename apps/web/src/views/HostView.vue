@@ -42,6 +42,12 @@
 
     <!-- Plateau TV Maître -->
     <template v-else>
+      <div
+        v-if="host.connectionLost"
+        class="fixed top-0 inset-x-0 z-50 py-2 text-center text-sm font-black uppercase tracking-widest bg-red-700 text-white animate-pulse"
+      >
+        Connexion au serveur perdue — reprise du salon {{ host.roomCode }} en cours…
+      </div>
       <!-- Bandeau Supérieur : QR Code Salon, Présentateur Rive 2.5D & Contrôle Hôte -->
       <header class="flex items-center justify-between bg-slate-900/90 border border-slate-800 rounded-2xl p-3 gap-4">
         <RoomQrCode :room-code="host.roomCode" :join-url="host.joinUrl" :size="68" />
@@ -63,21 +69,32 @@
 
           <button
             @click="host.startOrNextQuestion()"
-            class="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-sm uppercase tracking-wider shadow-lg cursor-pointer shrink-0"
+            :disabled="!canAdvance"
+            class="px-5 py-3 rounded-xl font-black text-sm uppercase tracking-wider shadow-lg shrink-0 transition"
+            :class="
+              canAdvance
+                ? 'bg-emerald-500 hover:bg-emerald-400 text-black cursor-pointer'
+                : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+            "
           >
-            {{ host.currentQuestion ? 'Question Suivante ▶' : 'Lancer la Partie ▶' }}
+            {{ advanceLabel }}
           </button>
         </div>
       </header>
 
       <!-- Scène Centrale : Choix du Perdant, Question Active ou Lobby -->
       <main class="flex-1 flex flex-col items-center justify-center my-3 bg-slate-900/50 border-2 border-slate-800/80 rounded-3xl p-6 relative overflow-hidden">
-        <div class="text-xs font-bold uppercase tracking-widest text-indigo-400 mb-2">
-          PHASE : {{ host.currentPhase }}
-          <span v-if="host.currentRoundIndex > 0">
-            • MANCHE {{ host.currentRoundIndex }} / {{ host.totalRounds }}
-          </span>
+        <div
+          v-if="roundHeadline"
+          class="text-sm font-black uppercase tracking-widest text-indigo-300 mb-2 text-center"
+        >
+          {{ roundHeadline }}
         </div>
+        <CountdownBar
+          class="mb-3"
+          :ends-at="host.timerEndsAt"
+          :duration-ms="host.timerDurationMs"
+        />
 
         <!-- Phase Spéciale : Cérémonie des Titres (« Buzz! Awards ») & Podium Final -->
         <div
@@ -132,7 +149,7 @@
             👑 LE CHOIX DU PERDANT !
           </h2>
           <p class="text-slate-300 text-sm">
-            Le joueur au Pupitre {{ (host.loserPickerSlot ?? 0) + 1 }} choisit la prochaine épreuve sur son Buzzer coloré :
+            {{ playerName(host.loserPickerSlot) }}, dernier du classement, choisit la prochaine épreuve sur son Buzzer coloré :
           </p>
           <div class="grid grid-cols-2 gap-3 w-full">
             <div
@@ -142,18 +159,106 @@
               :style="{ backgroundColor: BUZZER_COLORS[idx]?.hex ?? '#0066FF' }"
             >
               <span class="px-2.5 py-1 rounded-lg bg-black/30 text-xs">{{ idx + 1 }}</span>
-              <span>{{ opt.roundType }} — {{ opt.packTitle }}</span>
+              <span class="text-left leading-tight">
+                {{ ROUND_LABELS_FR[opt.roundType] }}
+                <span class="block text-xs font-bold opacity-80">{{ opt.packTitle }}</span>
+              </span>
             </div>
           </div>
         </div>
 
+        <!-- Manche 6 : La Mise — phase de pari (seul le sous-thème est révélé) -->
+        <div
+          v-else-if="host.currentPhase === 'HIGH_STAKES_BET'"
+          class="w-full max-w-3xl flex flex-col items-center gap-4 text-center"
+        >
+          <h2 class="text-4xl font-black text-amber-400">💰 FAITES VOS JEUX !</h2>
+          <p class="text-slate-300">Thème de la prochaine question :</p>
+          <div class="px-6 py-3 rounded-2xl bg-indigo-500/20 border-2 border-indigo-400/50 text-2xl font-black">
+            {{ host.teaserSubTheme ?? '???' }}
+          </div>
+          <div class="grid grid-cols-4 gap-3 w-full">
+            <div
+              v-for="(bet, idx) in HIGH_STAKES_BETS"
+              :key="bet"
+              class="py-3 rounded-xl font-black text-xl text-black"
+              :style="{ backgroundColor: BUZZER_COLORS[idx]?.hex }"
+            >
+              {{ bet }} pts
+            </div>
+          </div>
+          <p class="text-xs text-slate-400">Juste : vous gagnez la mise. Faux : vous la perdez.</p>
+        </div>
+
+        <!-- Manche 8 : Sur la Sellette — vote du salon -->
+        <div
+          v-else-if="host.currentPhase === 'ON_THE_SPOT_VOTE'"
+          class="w-full max-w-3xl flex flex-col items-center gap-4 text-center"
+        >
+          <h2 class="text-4xl font-black text-amber-400">
+            🎯 {{ playerName(host.onTheSpotTargetSlot) }} EST SUR LA SELLETTE !
+          </h2>
+          <p class="text-slate-300 text-lg">Le salon vote : va-t-il trouver la bonne réponse ?</p>
+          <div class="grid grid-cols-2 gap-4 w-full max-w-xl">
+            <div class="py-4 rounded-xl font-black text-xl" :style="{ backgroundColor: BUZZER_COLORS[0].hex }">
+              BLEU : il réussit
+            </div>
+            <div class="py-4 rounded-xl font-black text-xl" :style="{ backgroundColor: BUZZER_COLORS[1].hex }">
+              ORANGE : il échoue
+            </div>
+          </div>
+        </div>
+
+        <!-- Manche 3 : Stop ou Encore — choix de la victime du vol -->
+        <div
+          v-else-if="host.currentPhase === 'POINT_STEAL_TARGET'"
+          class="w-full max-w-3xl flex flex-col items-center gap-4 text-center"
+        >
+          <h2 class="text-4xl font-black text-amber-400">🦹 QUI VA SE FAIRE VOLER ?</h2>
+          <div class="grid grid-cols-2 gap-3 w-full">
+            <div
+              v-for="(slot, idx) in host.pointStealTargetOptions"
+              :key="slot"
+              class="py-4 rounded-xl font-black text-xl"
+              :style="{ backgroundColor: BUZZER_COLORS[idx]?.hex }"
+            >
+              {{ playerName(slot) }} — {{ host.getPlayerAtSlot(slot)?.score ?? 0 }} pts
+            </div>
+          </div>
+        </div>
+
+        <!-- Fin de manche : classement provisoire -->
+        <div
+          v-else-if="host.currentPhase === 'ROUND_LEADERBOARD'"
+          class="w-full max-w-2xl flex flex-col items-center gap-3 text-center"
+        >
+          <h2 class="text-4xl font-black text-amber-400">📊 FIN DE LA MANCHE !</h2>
+          <ol class="w-full space-y-2">
+            <li
+              v-for="(p, rank) in leaderboard"
+              :key="p.slotIndex"
+              class="flex items-center justify-between px-5 py-3 rounded-xl bg-slate-950/80 border border-slate-700 text-xl font-black"
+            >
+              <span>{{ rank + 1 }}. {{ p.displayName }}</span>
+              <span class="font-mono text-emerald-300">{{ p.score }} pts</span>
+            </li>
+          </ol>
+        </div>
+
         <!-- Mode Question Active ou Révélation (4 Formats supportés) -->
-        <QuestionStage
-          v-else-if="host.currentQuestion"
-          :question="host.currentQuestion"
-          :current-round-type="host.currentRoundType"
-          :revealed-correct-index="host.revealedCorrectIndex"
-        />
+        <template v-else-if="host.currentQuestion">
+          <div
+            v-if="spotlightBanner"
+            class="mb-3 px-5 py-2 rounded-full bg-red-600/90 text-white font-black uppercase tracking-wider text-sm shadow-lg"
+          >
+            {{ spotlightBanner }}
+          </div>
+          <QuestionStage
+            :question="host.currentQuestion"
+            :current-round-type="host.currentRoundType"
+            :revealed-correct-index="host.revealedCorrectIndex"
+          />
+        </template>
 
         <!-- Mode Lobby : Attente des joueurs avec Grand QR Code -->
         <div v-else class="flex flex-col items-center text-center gap-5">
@@ -188,8 +293,9 @@
 </template>
 
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue';
-import { BUZZER_COLORS } from '@buzz/shared';
+import { computed, onUnmounted, ref } from 'vue';
+import { BUZZER_COLORS, HIGH_STAKES_BETS, ROUND_LABELS_FR, type RoomPhase } from '@buzz/shared';
+import CountdownBar from '../components/CountdownBar.vue';
 import QuestionStage from '../components/QuestionStage.vue';
 import RiveAvatarSlot from '../components/RiveAvatarSlot.vue';
 import RivePresenter from '../components/RivePresenter.vue';
@@ -204,6 +310,74 @@ const formatOptions: Array<{ key: 'SHORT' | 'NORMAL' | 'LONG'; label: string }> 
   { key: 'NORMAL', label: '🎬 Partie Normale (5 manches)' },
   { key: 'LONG', label: '🏆 Partie Longue (8 manches)' },
 ];
+
+const ADVANCEABLE_PHASES: RoomPhase[] = [
+  'LOBBY',
+  'QUESTION_REVEAL',
+  'ROUND_LEADERBOARD',
+  'AWARDS_CEREMONY',
+  'PODIUM_END',
+];
+
+const canAdvance = computed(
+  () => ADVANCEABLE_PHASES.includes(host.currentPhase) && host.players.length > 0
+);
+
+const advanceLabel = computed(() => {
+  if (host.currentPhase === 'LOBBY') return 'Lancer la Partie ▶';
+  if (host.currentPhase === 'AWARDS_CEREMONY' || host.currentPhase === 'PODIUM_END') {
+    return 'Revanche ▶';
+  }
+  if (!canAdvance.value) return 'En jeu…';
+  const roundDone =
+    host.currentPhase === 'ROUND_LEADERBOARD' ||
+    (host.roundQuestionQuota > 0 && host.questionInRound >= host.roundQuestionQuota);
+  return roundDone ? 'Manche Suivante ▶' : 'Question Suivante ▶';
+});
+
+const roundHeadline = computed(() => {
+  const type = host.currentRoundType;
+  if (!type || host.currentRoundIndex === 0) return '';
+  if (host.currentPhase === 'LOSER_PICK_ROUND') {
+    return `Choix du Perdant • Manche ${host.currentRoundIndex + 1} / ${host.totalRounds}`;
+  }
+  if (host.currentPhase === 'AWARDS_CEREMONY' || host.currentPhase === 'PODIUM_END') return '';
+  if (type === 'FINAL_COUNTDOWN' || type === 'FINAL_FLASHPOINT') {
+    return `🏁 ${ROUND_LABELS_FR[type]}`;
+  }
+  const progress =
+    host.roundQuestionQuota > 0 && type !== 'PASS_THE_BOMB'
+      ? ` • Question ${host.questionInRound} / ${host.roundQuestionQuota}`
+      : '';
+  return `Manche ${host.currentRoundIndex} / ${host.totalRounds} • ${ROUND_LABELS_FR[type]}${progress}`;
+});
+
+const spotlightBanner = computed(() => {
+  const phase = host.currentPhase;
+  if (phase === 'PIE_AIMING') return '🥧 Visée en cours… appuyez sur ROUGE pour entarter !';
+  if (phase !== 'QUESTION_ACTIVE' && phase !== 'BUZZ_LOCKED_DECISION') return '';
+  switch (host.currentRoundType) {
+    case 'ON_THE_SPOT':
+      return `🎯 ${playerName(host.onTheSpotTargetSlot)} répond seul !`;
+    case 'PASS_THE_BOMB':
+      return `💣 ${playerName(host.bombHolderSlot)} a la bombe — répondez vite !`;
+    case 'POINT_STEALER':
+    case 'PIE_FIGHT':
+    case 'FINAL_FLASHPOINT':
+      return phase === 'BUZZ_LOCKED_DECISION'
+        ? '🔒 Main prise ! 3 secondes pour choisir la couleur'
+        : '🔴 Buzzez au bouton ROUGE pour prendre la main !';
+    default:
+      return '';
+  }
+});
+
+const leaderboard = computed(() => [...host.players].sort((a, b) => b.score - a.score));
+
+function playerName(slot: number | null): string {
+  if (slot === null) return '???';
+  return host.getPlayerAtSlot(slot)?.displayName ?? `Pupitre ${slot + 1}`;
+}
 
 onUnmounted(() => {
   host.cleanup();

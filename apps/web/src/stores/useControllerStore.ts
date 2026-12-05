@@ -44,6 +44,10 @@ export const useControllerStore = defineStore('controller', () => {
   const redLedMode = ref<RedLedMode>('PULSE_READY');
   const activeColors = ref<[boolean, boolean, boolean, boolean]>([true, true, true, true]);
   const statusBanner = ref('REGARDEZ LA TÉLÉVISION');
+  /** CONN-03 : ce pupitre a été repris par une autre manette (même jeton). */
+  const sessionReplaced = ref(false);
+  /** Réseau perdu : Socket.io tente de se reconnecter et rejoue controller:join avec le jeton. */
+  const connectionLost = ref(false);
 
   let socket: Socket<ServerToControllerEvents, ControllerToServerEvents> | null = null;
   let wakeLockSentinel: WakeLockSentinel | null = null;
@@ -97,6 +101,19 @@ export const useControllerStore = defineStore('controller', () => {
     socket?.disconnect();
     socket = io(serverUrl);
 
+    sessionReplaced.value = false;
+    connectionLost.value = false;
+
+    socket.on('disconnect', () => {
+      connectionLost.value = true;
+    });
+
+    socket.on('controller:session_replaced', () => {
+      sessionReplaced.value = true;
+      socket?.disconnect();
+      vibrate([80, 60, 80]);
+    });
+
     socket.on('connect', () => {
       const savedToken = safeGetStorage(`buzz:token:${code}`, '') || undefined;
       const savedUserId = safeGetStorage('buzz:userId', '') || undefined;
@@ -112,6 +129,7 @@ export const useControllerStore = defineStore('controller', () => {
 
     socket.on('controller:joined', (payload) => {
       isJoined.value = true;
+      connectionLost.value = false;
       assignedSlotIndex.value = payload.slotIndex;
       displayName.value = payload.displayName;
       safeSetStorage(`buzz:token:${code}`, payload.reconnectToken);
@@ -153,6 +171,8 @@ export const useControllerStore = defineStore('controller', () => {
     redLedMode,
     activeColors,
     statusBanner,
+    sessionReplaced,
+    connectionLost,
     applyStateSync,
     connectToRoom,
     pressRed,

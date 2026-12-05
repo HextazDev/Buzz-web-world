@@ -71,6 +71,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Rive, StateMachineInput } from '@rive-app/canvas';
+import { isRiveAssetAvailable } from '../services/riveRuntime.js';
 import type { AvatarPreset, PlayerSlotState } from '@buzz/shared';
 import { AVATAR_PRESET_LABELS } from '../services/soundManager.js';
 
@@ -162,14 +163,20 @@ function drawAvatarCanvas25D() {
   ctx.fillText(presetInfo.value.emoji, 64, 48);
 }
 
-onMounted(() => {
+const AVATAR_RIV = '/rive/avatar_master.riv';
+
+onMounted(async () => {
   drawAvatarCanvas25D();
-  if (!canvasRef.value) return;
+  const canvas = canvasRef.value;
+  if (!canvas) return;
+
+  // Fichier .riv absent : l'avatar 2.5D dessiné en Canvas reste affiché
+  if (!(await isRiveAssetAvailable(AVATAR_RIV))) return;
 
   try {
     riveInstance = new Rive({
-      src: '/rive/avatar_master.riv',
-      canvas: canvasRef.value,
+      src: AVATAR_RIV,
+      canvas,
       artboard: props.player?.avatarPreset ?? 'rocker',
       stateMachines: 'Avatar_Gameplay_SM',
       autoplay: true,

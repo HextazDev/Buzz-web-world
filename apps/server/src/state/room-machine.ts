@@ -38,12 +38,16 @@ export interface RoomInteractionEntry {
 export interface ActiveRoom {
   roomCode: string;
   hostSocketId: string;
+  /** Secret remis à la TV à la création, requis pour reprendre le salon (HOST-01). */
+  hostToken: string;
   phase: RoomPhase;
   format: 'SHORT' | 'NORMAL' | 'LONG' | 'CUSTOM';
   currentRoundIndex: number;
   totalRounds: number;
   currentRoundType?: RoundType;
   currentQuestionIndex: number;
+  /** Nombre de questions déjà lancées dans la manche courante (1-based une fois lancée). */
+  questionsPlayedInRound: number;
   answers: Map<number, { color: BuzzerColor; reactionSec: number }>;
   players: Map<
     number,
@@ -103,11 +107,13 @@ export class RoomManager {
     const room: ActiveRoom = {
       roomCode,
       hostSocketId,
+      hostToken: randomUUID(),
       phase: 'LOBBY',
       format,
       currentRoundIndex: 0,
       totalRounds,
       currentQuestionIndex: -1,
+      questionsPlayedInRound: 0,
       answers: new Map(),
       players: new Map(),
       buzzLockedSlot: null,
@@ -179,7 +185,13 @@ export class RoomManager {
       buzzerSound?: string;
       reconnectToken?: string;
     }
-  ): { slotIndex: number; reconnectToken: string; displayName: string } | null {
+  ): {
+    slotIndex: number;
+    reconnectToken: string;
+    displayName: string;
+    /** Socket encore attaché au pupitre avant cette reprise de session (à notifier puis ignorer). */
+    replacedSocketId?: string;
+  } | null {
     const room = this.getRoom(roomCode);
     if (!room) return null;
 
@@ -187,12 +199,15 @@ export class RoomManager {
     if (payload.reconnectToken) {
       for (const [slotIndex, player] of room.players.entries()) {
         if (player.reconnectToken === payload.reconnectToken) {
+          const previousSocketId = player.socketId;
           player.socketId = socketId;
           player.isConnected = true;
           return {
             slotIndex,
             reconnectToken: player.reconnectToken,
             displayName: player.displayName,
+            replacedSocketId:
+              previousSocketId && previousSocketId !== socketId ? previousSocketId : undefined,
           };
         }
       }
@@ -231,11 +246,16 @@ export class RoomManager {
     return { slotIndex: assignedSlot, reconnectToken, displayName };
   }
 
-  markPlayerDisconnected(roomCode: string, slotIndex: number): boolean {
+  /**
+   * CONN-03 : si socketId est fourni, seule la session actuellement attachée au pupitre
+   * peut le faire passer hors-ligne (un ancien socket remplacé est ignoré).
+   */
+  markPlayerDisconnected(roomCode: string, slotIndex: number, socketId?: string): boolean {
     const room = this.getRoom(roomCode);
     if (!room) return false;
     const player = room.players.get(slotIndex);
     if (!player) return false;
+    if (socketId !== undefined && player.socketId !== socketId) return false;
 
     player.isConnected = false;
     player.socketId = undefined;
@@ -385,10 +405,18 @@ export class RoomManager {
     if (!room) return false;
 
     room.currentRoundType = roundType;
+    room.questionsPlayedInRound = 0;
     room.buzzLockedSlot = null;
     room.pieTargetCursorSlot = null;
     room.onTheSpotTargetSlot = null;
     room.onTheSpotVotes.clear();
+    room.bombHolderSlot = null;
+    room.bombFuseRemainingMs = null;
+    room.pointStealTargetOptions = [];
+    // Chaque manche repart d'un état vierge (pas de vies / mises / thermomètres fantômes)
+    for (const player of room.players.values()) {
+      player.roundMeta = {};
+    }
 
     if (roundType === 'PIE_FIGHT') {
       for (const player of room.players.values()) {
@@ -802,6 +830,87 @@ export class RoomManager {
       scoreDelta: 0,
       remainingFuseMs: room.bombFuseRemainingMs,
     };
+  }
+
+  /**
+   * BOMB-02 : La mèche secrète est arrivée à 0 s en temps réel -> explosion sur le porteur.
+   */
+  explodeBomb(roomCode: string): { holderSlot: number; scoreDelta: number } | null {
+    const room = this.getRoom(roomCode);
+    if (!room || room.currentRoundType !== 'PASS_THE_BOMB' || room.bombHolderSlot === null) {
+      return null;
+    }
+    const holderSlot = room.bombHolderSlot;
+    const holder = room.players.get(holderSlot);
+    if (!holder) return null;
+
+    const scoreDelta = ScoringMath.passTheBombExplosionDelta(holder.score);
+    holder.score += scoreDelta;
+    holder.riveState = 5;
+    room.bombFuseRemainingMs = 0;
+    this.recordAnswerTelemetry(roomCode, holderSlot, false, 0, Math.abs(scoreDelta));
+    room.phase = 'ROUND_LEADERBOARD';
+    return { holderSlot, scoreDelta };
+  }
+
+  /**
+   * ORCH-14 : revanche dans le même salon. Les joueurs (et leurs manettes) restent
+   * connectés ; scores, télémétrie et état de manche repartent de zéro. Le curseur
+   * de questions n'est pas remis à zéro pour ne pas rejouer les mêmes questions.
+   */
+  resetForRematch(roomCode: string): boolean {
+    const room = this.getRoom(roomCode);
+    if (!room) return false;
+
+    room.phase = 'LOBBY';
+    room.currentRoundIndex = 0;
+    room.currentRoundType = undefined;
+    room.questionsPlayedInRound = 0;
+    room.answers.clear();
+    room.buzzLockedSlot = null;
+    room.questionAttemptsCount = 0;
+    room.questionDisabledSlots.clear();
+    room.questionOpenedAtMs = null;
+    room.loserPickerSlot = null;
+    room.loserPickOptions = [];
+    room.pieTargetCursorSlot = null;
+    room.bombHolderSlot = null;
+    room.bombFuseRemainingMs = null;
+    room.onTheSpotTargetSlot = null;
+    room.onTheSpotVotes.clear();
+    room.pointStealTargetOptions = [];
+    room.interactionLog = [];
+    room.playerAnswerStats.clear();
+    room.awards = [];
+    room.winnerSlot = null;
+    this.clearBuzzLock(roomCode);
+
+    for (const player of room.players.values()) {
+      player.score = 0;
+      player.roundMeta = {};
+      player.riveState = 0;
+      player.tauntCount = 0;
+    }
+    return true;
+  }
+
+  /**
+   * Fige le classement avant la Finale (télémétrie COMEBACK_KING / CHOKER).
+   */
+  snapshotRanksBeforeFinal(roomCode: string): void {
+    const room = this.getRoom(roomCode);
+    if (!room) return;
+    const ranked = Array.from(room.players.values()).sort((a, b) => b.score - a.score);
+    ranked.forEach((player, idx) => {
+      const stats = room.playerAnswerStats.get(player.slotIndex) ?? {
+        totalAnswered: 0,
+        correctAnswers: 0,
+        reactionSecSum: 0,
+        bombAndHighStakesLossPts: 0,
+      };
+      stats.rankBeforeFinal = idx + 1;
+      room.playerAnswerStats.set(player.slotIndex, stats);
+    });
   }
 
   /**
@@ -1255,6 +1364,27 @@ export class RoomManager {
             redLedMode: disabled ? 'OFF' : 'PULSE_READY',
             activeColors: [false, false, false, false],
             statusBanner: disabled ? 'ESSAI ÉPUISÉ' : 'BUZZEZ AU BOUTON ROUGE !',
+          };
+        }
+
+        if (room.currentRoundType === 'ON_THE_SPOT' && room.onTheSpotTargetSlot !== slotIndex) {
+          return {
+            phase: room.phase,
+            redLedMode: 'OFF',
+            activeColors: [false, false, false, false],
+            statusBanner: 'UN AUTRE JOUEUR EST SUR LA SELLETTE...',
+          };
+        }
+
+        if (
+          room.currentRoundType === 'FINAL_COUNTDOWN' &&
+          (room.players.get(slotIndex)?.roundMeta?.pillarHeightSec ?? 0) <= 0
+        ) {
+          return {
+            phase: room.phase,
+            redLedMode: 'OFF',
+            activeColors: [false, false, false, false],
+            statusBanner: 'ÉLIMINÉ — TOMBÉ DANS LA TRAPPE !',
           };
         }
 

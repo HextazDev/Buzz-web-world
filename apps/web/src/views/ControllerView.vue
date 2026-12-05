@@ -1,7 +1,7 @@
 <template>
   <!-- Section 2.1 : Verrouillé portrait plein écran 100dvh, touch-action: manipulation, aucun texte de question (CTRL-01) -->
   <div
-    class="w-screen h-dvh flex flex-col bg-zinc-950 select-none overflow-hidden text-white"
+    class="relative w-screen h-dvh flex flex-col bg-zinc-950 select-none overflow-hidden text-white"
     style="touch-action: manipulation"
   >
     <!-- Écran d'entrée & Personnalisation Costume/Son (12 presets + 12 sons) -->
@@ -65,8 +65,32 @@
       </button>
     </div>
 
+    <!-- CONN-03 : pupitre repris par une autre manette -->
+    <div
+      v-else-if="controller.sessionReplaced"
+      class="flex-1 flex flex-col items-center justify-center gap-4 p-6 text-center"
+    >
+      <div class="text-5xl">📱↔️📱</div>
+      <h2 class="text-xl font-black text-amber-400">PUPITRE REPRIS AILLEURS</h2>
+      <p class="text-sm text-zinc-400 max-w-xs">
+        Votre pupitre est maintenant contrôlé par une autre manette (même joueur).
+      </p>
+      <button
+        @click="controller.connectToRoom()"
+        class="px-6 py-3 rounded-xl bg-red-600 font-black uppercase tracking-wider"
+      >
+        Reprendre ici
+      </button>
+    </div>
+
     <!-- Contrôleur Buzzer Virtuel officiel (Section 2.1 : 40% Haut Rouge / 60% Bas 4 Couleurs) -->
     <template v-else>
+      <div
+        v-if="controller.connectionLost"
+        class="absolute top-0 inset-x-0 z-10 py-1.5 text-center text-xs font-black uppercase tracking-wider bg-red-700 animate-pulse"
+      >
+        Connexion perdue — reconnexion…
+      </div>
       <!-- Moitié supérieure (40 % de la hauteur) : Gros Bouton Rouge circulaire + Anneau LED -->
       <div class="h-[40dvh] w-full flex flex-col items-center justify-center relative p-4 bg-zinc-900/80 border-b-4 border-zinc-800">
         <div class="text-[11px] font-bold tracking-widest uppercase text-amber-300 text-center mb-2 px-2">
