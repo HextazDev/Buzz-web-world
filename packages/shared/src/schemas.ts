@@ -76,6 +76,14 @@ export const HostCreateRoomPayloadSchema = z.object({
   customRoundsCount: z.number().int().min(2).max(12).optional(),
 });
 
+export const HostResumeRoomPayloadSchema = z.object({
+  roomCode: z
+    .string()
+    .length(4)
+    .transform((v) => v.toUpperCase()),
+  hostToken: z.string().uuid(),
+});
+
 export const HostReadyForTimerPayloadSchema = z.object({
   phase: RoomPhaseSchema,
   questionId: z.string().min(1).max(64).optional(),

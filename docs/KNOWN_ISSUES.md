@@ -12,5 +12,8 @@ Bugs et limitations techniques **constatés et non encore corrigés** dans le co
 
 | ID | Domaine | Symptôme visible | Contournement | Edge cases liés | Suivi |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| *(Aucun problème bloquant actif — tous les invariants `KI-01` à `KI-07` ont été résolus dans [#1](https://github.com/HextazDev/Buzz-web-world/issues/1), [#3](https://github.com/HextazDev/Buzz-web-world/issues/3) et [#4](https://github.com/HextazDev/Buzz-web-world/issues/4))* | — | — | — | — | — |
+| **KI-08** | Choix du Perdant | Le pack affiché à côté de chaque manche (« La Mise — Anthologie Pop Culture ») est indicatif : les questions sont tirées de toute la Banque du Salon, pas du pack choisi. | Aucun (cosmétique). | `POOL-01` | Issue à créer |
+| **KI-09** | Présentateur IA | Le présentateur peut citer un joueur **déconnecté** comme dernier du classement (« Même Alice n'a pas trouvé… »). | Aucun (texte uniquement). | `TTS-01` | Issue à créer |
+| **KI-10** | Rive 2.5D | Aucun fichier `.riv` n'est livré (`public/rive/` absent) : la TV affiche les avatars et le présentateur 2.5D dessinés en Canvas (fallback `RIVE-02`), sans animations Rive. | Déposer `host_presenter.riv` et `avatar_master.riv` dans `apps/web/public/rive/`. | `RIVE-02` | Issue à créer |
+| **KI-11** | La Bombe | La mèche secrète est mise en pause pendant les 1,5 s de révélation entre deux questions (elle ne brûle que pendant que le porteur peut répondre). | Aucun (choix de design, légèrement plus clément que la RFC). | `BOMB-02` | Issue à créer |
 

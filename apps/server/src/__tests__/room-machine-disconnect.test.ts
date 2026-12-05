@@ -63,4 +63,25 @@ describe('RoomManager Disconnect, Early Reveal & Memory Cleanup (CONN-01, MEM-01
     expect(await manager.tryAcquireBuzzLock(room.roomCode, 1)).toBe(true);
     vi.useRealTimers();
   });
+
+  it('CONN-03: a stale socket disconnecting after a session takeover does not knock the new session offline', () => {
+    const manager = new RoomManager();
+    const room = manager.createRoom('host-socket-1', 'NORMAL');
+    const alice = manager.joinOrReconnectPlayer(room.roomCode, 'sock-old', { guestName: 'Alice' });
+
+    // Alice rouvre la manette sur un autre onglet / après un crash : même jeton, nouveau socket
+    const resumed = manager.joinOrReconnectPlayer(room.roomCode, 'sock-new', {
+      reconnectToken: alice?.reconnectToken,
+    });
+    expect(resumed?.slotIndex).toBe(0);
+    expect(resumed?.replacedSocketId).toBe('sock-old');
+
+    // L'ancien socket finit par se déconnecter : la session courante doit rester en ligne
+    expect(manager.markPlayerDisconnected(room.roomCode, 0, 'sock-old')).toBe(false);
+    expect(room.players.get(0)?.isConnected).toBe(true);
+    expect(room.players.get(0)?.socketId).toBe('sock-new');
+
+    expect(manager.markPlayerDisconnected(room.roomCode, 0, 'sock-new')).toBe(true);
+    expect(room.players.get(0)?.isConnected).toBe(false);
+  });
 });

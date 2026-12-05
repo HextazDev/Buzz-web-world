@@ -269,6 +269,35 @@ describe('ScoringMath — Moteur Mathématique des Manches (MASTER_RFC §4)', ()
       expect(awards.find((a) => a.code === 'BOUTTON_ROUGE_ADDICT')?.slotIndex).toBe(0);
     });
 
+    it('AWARD-02: COMEBACK_KING requires an actual climb in the ranking (no award for staying 2nd of 3)', () => {
+      const base = {
+        totalAnswered: 5,
+        correctAnswers: 2,
+        avgReactionSec: 3,
+        piesReceived: 0,
+        pointsStolenFromMeCount: 0,
+        targetedCountByVictimSlot: {},
+        bombAndHighStakesLossPts: 0,
+        leadBeforeFinalPts: 0,
+        tauntPresses: 0,
+      };
+      const stayedSecond = ScoringMath.computeBuzzAwards([
+        { ...base, slotIndex: 0, displayName: 'A', rankBeforeFinal: 1, finalRank: 1 },
+        { ...base, slotIndex: 1, displayName: 'B', rankBeforeFinal: 2, finalRank: 2 },
+        { ...base, slotIndex: 2, displayName: 'C', rankBeforeFinal: 3, finalRank: 3 },
+      ]);
+      expect(stayedSecond.map((a) => a.code)).not.toContain('COMEBACK_KING');
+
+      const climbed = ScoringMath.computeBuzzAwards([
+        { ...base, slotIndex: 0, displayName: 'A', rankBeforeFinal: 1, finalRank: 2 },
+        { ...base, slotIndex: 1, displayName: 'B', rankBeforeFinal: 2, finalRank: 3 },
+        { ...base, slotIndex: 2, displayName: 'C', rankBeforeFinal: 3, finalRank: 1 },
+      ]);
+      const award = climbed.find((a) => a.code === 'COMEBACK_KING');
+      expect(award?.slotIndex).toBe(2);
+      expect(award?.statLabel).toBe('De 3e à 1er');
+    });
+
     it('[AWARD-01] returns an empty array when no player satisfies the strict award thresholds', () => {
       const awards = ScoringMath.computeBuzzAwards([
         {

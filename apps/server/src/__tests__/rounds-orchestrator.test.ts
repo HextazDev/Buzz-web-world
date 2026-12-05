@@ -40,6 +40,19 @@ describe('RoomManager — Orchestrateur des 10 Manches, Choix du Perdant & Timer
     expect(room.currentRoundType).toBe(chosenType);
   });
 
+  it('ROUND-META-01: initRoundState wipes the previous round meta (no ghost lives / bets on the TV)', () => {
+    const { manager, room } = setupTwoPlayersRoom();
+    manager.initRoundState(room.roomCode, 'PIE_FIGHT');
+    room.players.get(0)!.roundMeta = { lives: 1, stakeBet: 500, thermometer: 4 };
+
+    manager.initRoundState(room.roomCode, 'POINT_BUILDER');
+    expect(room.players.get(0)!.roundMeta).toEqual({});
+    expect(room.players.get(1)!.roundMeta).toEqual({});
+
+    manager.initRoundState(room.roomCode, 'BOILING_POINT');
+    expect(room.players.get(0)!.roundMeta).toEqual({ thermometer: 0 });
+  });
+
   it('TIME-01: waits for markReadyForTimer before setting questionOpenedAtMs', () => {
     const { manager, room } = setupTwoPlayersRoom();
     manager.prepareQuestion(room.roomCode, 'POINT_BUILDER', 0);

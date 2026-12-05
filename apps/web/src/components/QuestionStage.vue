@@ -6,7 +6,7 @@
         v-if="currentRoundType"
         class="px-4 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-xs font-black uppercase tracking-widest"
       >
-        MANCHE {{ question.roundNumber }} • {{ currentRoundType }}
+        {{ ROUND_LABELS_FR[currentRoundType] }}
       </span>
       <span
         class="px-4 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-300 text-xs font-bold"
@@ -100,7 +100,7 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue';
-import { BUZZER_COLORS, type BuzzerColor, type RoundType } from '@buzz/shared';
+import { BUZZER_COLORS, ROUND_LABELS_FR, type BuzzerColor, type RoundType } from '@buzz/shared';
 import type { ActiveHostQuestion } from '../stores/useHostStore.js';
 
 const props = defineProps<{
